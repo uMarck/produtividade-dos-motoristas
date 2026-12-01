@@ -1,4 +1,5 @@
 import XLSX from 'xlsx-js-style';
+import { BREAK_MINUTES, workedMinutes, workedLabel } from './_worked-time.js';
 function validTime(value) {
   if (typeof value !== 'string' || !/^\d{2}:\d{2}$/.test(value)) return false;
   const [hour, minute] = value.split(':').map(Number);
@@ -8,15 +9,6 @@ function validTime(value) {
 function minutesOfDay(value) {
   const [hour, minute] = value.split(':').map(Number);
   return hour * 60 + minute;
-}
-
-function durationMinutes(start, end) {
-  return (minutesOfDay(end) - minutesOfDay(start) + 1440) % 1440;
-}
-
-function durationLabel(minutes) {
-  const safeMinutes = Math.max(0, Math.trunc(minutes));
-  return `${String(Math.floor(safeMinutes / 60)).padStart(2, '0')}:${String(safeMinutes % 60).padStart(2, '0')}`;
 }
 
 function addMinutesToTime(start, duration) {
@@ -41,8 +33,8 @@ function normalizeRecord(row) {
   // Rows saved before this change stored elapsed time in operation_time. Derive their
   // end time on read, so every historical launch remains visible without destructive rewrites.
   const end = row.activity_end || addMinutesToTime(start, validTime(row.operation_time) ? minutesOfDay(row.operation_time) : 0);
-  const elapsed = durationMinutes(start, end);
-  return { ...row, base_arrival: row.base_arrival || '', base_departure: start, activity_end: end, operation_time: durationLabel(elapsed) };
+  const elapsed = workedMinutes(start, end);
+  return { ...row, base_arrival: row.base_arrival || '', base_departure: start, activity_end: end, operation_time: workedLabel(elapsed) };
 }
 
 const COLORS = { navy: '071B3E', cyan: '13C6F5', lime: '91ED1D', white: 'F5F8FF', pale: 'E7F3FA', line: 'A8D8E8' };
@@ -92,7 +84,7 @@ export function createProductivityWorkbook(reportDate, rawRows) {
   const monthLabel = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(localDay).toLocaleUpperCase('pt-BR');
   const detailFirstRow = 5;
   const detailLastRow = Math.max(detailFirstRow, detailFirstRow + rows.length - 1);
-  const detailHeaders = ['POSIÇÃO', 'DATA DE REFERÊNCIA', 'MOTORISTA', 'PERNA INTEIRA', 'MEIA PERNA', 'TOTAL DE PERNAS', 'ENTRADA NA BASE', 'SAÍDA DA BASE', 'ENCERRAMENTO DA OPERAÇÃO', 'MÉDIA DE CONTAINER/HORA', 'TEMPO DE OPERAÇÃO (CALCULADO)', 'CRIADO EM', 'ATUALIZADO EM'];
+  const detailHeaders = ['POSIÇÃO', 'DATA DE REFERÊNCIA', 'MOTORISTA', 'PERNA INTEIRA', 'MEIA PERNA', 'TOTAL DE PERNAS', 'ENTRADA NA BASE', 'SAÍDA DA BASE', 'ENCERRAMENTO DA OPERAÇÃO', 'MÉDIA DE CONTAINER/HORA', 'TEMPO TRABALHADO', 'CRIADO EM', 'ATUALIZADO EM'];
   const detailData = [
     ['PRODUTIVIDADE COMPLETA DE MOTORISTAS — GRUPO ALENCAR LOG'],
     ['DATA DE REFERÊNCIA', longDate, 'MÊS DE REFERÊNCIA', monthLabel],
@@ -101,7 +93,7 @@ export function createProductivityWorkbook(reportDate, rawRows) {
     ...rows.map((row, index) => {
       const excelRow = detailFirstRow + index;
       const movementTotal = Number(row.whole_legs) + Number(row.half_legs);
-      const elapsedMinutes = durationMinutes(row.base_departure, row.activity_end);
+      const elapsedMinutes = workedMinutes(row.base_departure, row.activity_end);
       const hourly = elapsedMinutes ? movementTotal / (elapsedMinutes / 60) : 0;
       return [
         cellFormula(`IFERROR(RANK(F${excelRow},$F$${detailFirstRow}:$F$${detailLastRow},0)+COUNTIF($F$${detailFirstRow}:F${excelRow},F${excelRow})-1,0)`, index + 1),
@@ -113,8 +105,8 @@ export function createProductivityWorkbook(reportDate, rawRows) {
         excelTimeCell(row.base_arrival),
         excelTimeCell(row.base_departure),
         excelTimeCell(row.activity_end),
-        cellFormula(`IFERROR(IF(MOD(I${excelRow}-H${excelRow},1)>0,F${excelRow}/(MOD(I${excelRow}-H${excelRow},1)*24),0),0)`, Number(hourly.toFixed(2)), '0.0'),
-        cellFormula(`MOD(I${excelRow}-H${excelRow},1)`, elapsedMinutes / 1440, '[h]:mm'),
+        cellFormula(`IFERROR(F${excelRow}/(K${excelRow}*24),0)`, Number(hourly.toFixed(2)), '0.0'),
+        cellFormula(`MAX(0,ROUND(MOD(I${excelRow}-H${excelRow},1)*1440,0)-${BREAK_MINUTES})/1440`, elapsedMinutes / 1440, '[h]:mm'),
         row.created_at || '',
         row.updated_at || '',
       ];
@@ -166,7 +158,7 @@ export function createProductivityWorkbook(reportDate, rawRows) {
     const rowNumber = 16 + index;
     const entry = rows[index];
     const count = entry ? Number(entry.whole_legs) + Number(entry.half_legs) : 0;
-    const hours = entry ? durationMinutes(entry.base_departure, entry.activity_end) / 60 : 0;
+    const hours = entry ? workedMinutes(entry.base_departure, entry.activity_end) / 60 : 0;
     const share = totalLegs ? count / totalLegs : 0;
     const avg = hours ? count / hours : 0;
     summaryData.push([

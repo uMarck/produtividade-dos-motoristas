@@ -1,3 +1,4 @@
+import { workedMinutes, workedLabel } from '../_worked-time.js';
 import { all, validDate, validMonth, fail } from '../_store.js';
 import { createProductivityWorkbook } from '../_workbook.js';
 import { addCheckerSheets } from '../_checker-workbook.js';
@@ -17,11 +18,11 @@ export default async function handler(req, res) {
     else if (month) {
       // Detail rows retain their actual report dates, even when the same driver appears on many days.
       const sheet = XLSX.utils.aoa_to_sheet([
-        ['DATA', 'MOTORISTA', 'PERNA INTEIRA', 'MEIA PERNA', 'TOTAL', 'ENTRADA NA BASE', 'SAÍDA DA BASE', 'ENCERRAMENTO', 'TEMPO DE OPERAÇÃO', 'CONTAINERS/HORA'],
+        ['DATA', 'MOTORISTA', 'PERNA INTEIRA', 'MEIA PERNA', 'TOTAL', 'ENTRADA NA BASE', 'SAÍDA DA BASE', 'ENCERRAMENTO', 'TEMPO TRABALHADO', 'CONTAINERS/HORA'],
         ...rows.sort((a,b) => a.report_date.localeCompare(b.report_date) || a.driver_name.localeCompare(b.driver_name)).map(r => {
-          const [h,m] = r.operation_time.split(':').map(Number);
+          const minutes = workedMinutes(r.base_departure, r.activity_end, r.operation_time);
           const total = Number(r.whole_legs) + Number(r.half_legs);
-          return [r.report_date, r.driver_name, Number(r.whole_legs), Number(r.half_legs), total, r.base_arrival, r.base_departure, r.activity_end, r.operation_time, h * 60 + m ? Number((total / ((h * 60 + m) / 60)).toFixed(2)) : 0];
+          return [r.report_date, r.driver_name, Number(r.whole_legs), Number(r.half_legs), total, r.base_arrival, r.base_departure, r.activity_end, workedLabel(minutes), minutes ? Number((total / (minutes / 60)).toFixed(2)) : 0];
         }),
       ]);
       sheet['!cols'] = [{wch:14},{wch:32},...Array.from({length:8},()=>({wch:19}))];
@@ -31,7 +32,7 @@ export default async function handler(req, res) {
         const key = row.driver_name.toLocaleLowerCase('pt-BR');
         const item = byDriver.get(key) || {name:row.driver_name, whole:0, half:0, minutes:0, days:new Set()};
         item.whole += Number(row.whole_legs); item.half += Number(row.half_legs);
-        const [h,m] = row.operation_time.split(':').map(Number); item.minutes += h * 60 + m;
+        item.minutes += workedMinutes(row.base_departure, row.activity_end, row.operation_time);
         item.days.add(row.report_date); byDriver.set(key,item);
       }
       const summary = [...byDriver.values()].sort((a,b) => b.whole+b.half-a.whole-b.half);

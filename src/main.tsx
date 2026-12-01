@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { workedMinutes, workedLabel } from '../api/_worked-time.js';
 import './styles.css';
 import './mobile-tweaks.css';
 import Conferentes from './Conferentes';
@@ -69,26 +70,16 @@ function legs(record: Pick<DriverRecord, 'whole_legs' | 'half_legs'>) {
   return Number(record.whole_legs) + Number(record.half_legs);
 }
 
-function durationMinutes(start: string, end: string) {
-  if (!/^\d{2}:\d{2}$/.test(start) || !/^\d{2}:\d{2}$/.test(end)) return 0;
-  const [startHour, startMinute] = start.split(':').map(Number);
-  const [endHour, endMinute] = end.split(':').map(Number);
-  const startTotal = startHour * 60 + startMinute;
-  const endTotal = endHour * 60 + endMinute;
-  return (endTotal - startTotal + 1440) % 1440;
-}
-
 function operationHours(start: string, end: string) {
-  return durationMinutes(start, end) / 60;
+  return workedMinutes(start, end) / 60;
 }
 
-function operationDuration(start: string, end: string) {
-  const elapsed = durationMinutes(start, end);
-  return `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}`;
+function operationDuration(start: string, end: string, legacyElapsed?: string) {
+  return workedLabel(workedMinutes(start, end, legacyElapsed));
 }
 
 function hourlyAverage(record: DriverRecord) {
-  const hours = operationHours(record.base_departure, record.activity_end);
+  const hours = workedMinutes(record.base_departure, record.activity_end, record.operation_time) / 60;
   return hours > 0 ? legs(record) / hours : 0;
 }
 
@@ -296,7 +287,7 @@ function App() {
       const key = row.driver_name.toLocaleLowerCase('pt-BR');
       const entry = grouped.get(key) || { ...row, whole_legs: 0, half_legs: 0, days: new Set<string>(), minutes: 0 };
       entry.whole_legs += Number(row.whole_legs); entry.half_legs += Number(row.half_legs);
-      entry.days.add(row.report_date); entry.minutes += durationMinutes(row.base_departure, row.activity_end);
+      entry.days.add(row.report_date); entry.minutes += workedMinutes(row.base_departure, row.activity_end, row.operation_time);
       grouped.set(key, entry);
     }
     return [...grouped.values()].map(row => ({ ...row, id: row.driver_name, base_arrival: `${row.days.size} dias`, base_departure: '—', activity_end: '—', operation_time: `${Math.floor(row.minutes / 60)}:${String(row.minutes % 60).padStart(2, '0')}` }));
@@ -576,8 +567,8 @@ function App() {
             </div>
             <div className="table-tools"><label className="search-box"><Search size={16} /><input value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Buscar motorista" aria-label="Buscar motorista" /></label><button className="add-mini" onClick={startNew} hidden={view === 'month'}><Plus size={16} /><span>ADICIONAR</span></button></div>
             <div className="table-scroll">
-              <table className={view === 'month' ? 'monthly-table' : ''}>
-                <thead><tr><th>#</th><th>MOTORISTA</th><th>PERNA<br />INTEIRA</th><th>MEIA<br />PERNA</th><th>TOTAL</th>{view === 'month' ? <><th>DIAS<br />TRABALHADOS</th><th>HORAS<br />TOTAIS</th><th>CONTAINERS<br />POR HORA</th></> : <><th>ENTRADA<br />NA BASE</th><th>SAÍDA<br />DA BASE</th><th>ENCERRAMENTO<br />DA OPERAÇÃO</th><th>MÉDIA DE<br />CONTAINER/HORA</th><th>TEMPO DE<br />OPERAÇÃO</th><th className="actions-col"><span className="sr-only">Ações</span></th></>}</tr></thead>
+              <table className={view === 'month' ? 'monthly-table' : 'daily-table'}>
+                <thead><tr><th>#</th><th>MOTORISTA</th><th>PERNA<br />INTEIRA</th><th>MEIA<br />PERNA</th><th>TOTAL</th>{view === 'month' ? <><th>DIAS<br />TRABALHADOS</th><th>TEMPO<br />TRABALHADO</th><th>CONTAINERS<br />POR HORA</th></> : <><th>ENTRADA<br />NA BASE</th><th>SAÍDA<br />DA BASE</th><th>ENCERRAMENTO<br />DA OPERAÇÃO</th><th>CONTÊINERES<br />POR HORA</th><th>TEMPO<br />TRABALHADO</th><th className="actions-col"><span className="sr-only">Ações</span></th></>}</tr></thead>
                 <tbody>
                   {loading ? <tr><td colSpan={view === 'month' ? 8 : 11} className="table-empty"><LoaderCircle className="spin" size={21} /> Carregando lançamentos…</td></tr> : tableRecords.length ? tableRecords.map((record) => {
                     const rank = sortedRecords.findIndex((item) => item.id === record.id) + 1;
@@ -585,14 +576,14 @@ function App() {
                       <td><span className={`rank-number ${rank <= 3 ? 'rank-highlight' : ''}`}>{rank}</span></td>
                       <td className="driver-cell">{record.driver_name}</td>
                       <td>{number(record.whole_legs)}</td><td>{number(record.half_legs)}</td><td className="total-cell">{number(legs(record))}</td>
-                      {view === 'month' ? <><td>{record.base_arrival}</td><td>{record.operation_time}</td><td className="avg-cell">{number((() => { const [hours, minutes] = record.operation_time.split(':').map(Number); return hours * 60 + minutes ? legs(record) / ((hours * 60 + minutes) / 60) : 0; })(), 1)}</td></> : <><td>{record.base_arrival || '—'}</td><td>{record.base_departure}</td><td>{record.activity_end}</td><td className="avg-cell">{number(hourlyAverage(record), 1)}</td><td>{operationDuration(record.base_departure, record.activity_end)}</td><td className="row-actions"><button aria-label={`Editar ${record.driver_name}`} title="Editar" onClick={() => startEdit(record)}><Pencil size={14} /></button><button aria-label={`Excluir ${record.driver_name}`} title="Excluir" onClick={() => void removeRecord(record)}><Trash2 size={14} /></button></td></>}
+                      {view === 'month' ? <><td>{record.base_arrival}</td><td>{record.operation_time}</td><td className="avg-cell">{number((() => { const [hours, minutes] = record.operation_time.split(':').map(Number); return hours * 60 + minutes ? legs(record) / ((hours * 60 + minutes) / 60) : 0; })(), 1)}</td></> : <><td>{record.base_arrival || '—'}</td><td>{record.base_departure}</td><td>{record.activity_end}</td><td className="avg-cell">{number(hourlyAverage(record), 1)}</td><td>{operationDuration(record.base_departure, record.activity_end, record.operation_time)}</td><td className="row-actions"><button aria-label={`Editar ${record.driver_name}`} title="Editar" onClick={() => startEdit(record)}><Pencil size={14} /></button><button aria-label={`Excluir ${record.driver_name}`} title="Excluir" onClick={() => void removeRecord(record)}><Trash2 size={14} /></button></td></>}
 
                     </tr>;
                   }) : <tr><td colSpan={view === 'month' ? 8 : 11} className="table-empty">{searchTerm ? 'Nenhum motorista encontrado.' : view === 'month' ? 'Nenhum lançamento neste mês. Selecione um dia para adicionar registros.' : 'Nenhum lançamento nesta data. Clique em “Novo registro” para começar.'}</td></tr>}
                 </tbody>
               </table>
             </div>
-            <div className="table-footnote"><span><i className="status-dot" /> DADOS DO {view === 'day' ? 'DIA' : 'MÊS'}</span><span>MÉDIA = TOTAL DE PERNAS ÷ HORAS ENTRE SAÍDA DA BASE E ENCERRAMENTO DA OPERAÇÃO</span></div>
+            <div className="table-footnote"><span><i className="status-dot" /> DADOS DO {view === 'day' ? 'DIA' : 'MÊS'}</span><span>MÉDIA = TOTAL DE PERNAS ÷ HORAS TRABALHADAS</span></div>
           </section>
         </section>
 
@@ -613,8 +604,8 @@ function App() {
             <div className="form-grid"><label className="form-field"><span>PERNA INTEIRA</span><input type="number" min="0" step="1" value={form.wholeLegs} onChange={(event) => setForm({ ...form, wholeLegs: event.target.value })} required /></label><label className="form-field"><span>MEIA PERNA</span><input type="number" min="0" step="1" value={form.halfLegs} onChange={(event) => setForm({ ...form, halfLegs: event.target.value })} required /></label></div>
             <div className="calculated-total"><span>TOTAL DE PERNAS <small>PERNA INTEIRA + MEIA PERNA</small></span><strong>{number((Number(form.wholeLegs) || 0) + (Number(form.halfLegs) || 0))}</strong></div>
             <div className="time-grid"><label className="form-field"><span>ENTRADA NA BASE</span><input type="time" value={form.baseArrival} onChange={(event) => setForm({ ...form, baseArrival: event.target.value })} required={editingId === null || Boolean(form.baseArrival)} /></label><label className="form-field"><span>SAÍDA DA BASE</span><input type="time" value={form.baseDeparture} onChange={(event) => setForm({ ...form, baseDeparture: event.target.value })} required /></label><label className="form-field"><span>ENCERRAMENTO DA OPERAÇÃO</span><input type="time" value={form.activityEnd} onChange={(event) => setForm({ ...form, activityEnd: event.target.value })} required /></label></div>
-            <div className="average-preview"><Clock3 size={16} /><span>TEMPO TRABALHADO · {operationDuration(form.baseDeparture, form.activityEnd)}<small>MÉDIA = TOTAL DE PERNAS ÷ HORAS ENTRE SAÍDA E ENCERRAMENTO</small></span><strong>{number(((() => { const hrs = operationHours(form.baseDeparture, form.activityEnd); return hrs ? ((Number(form.wholeLegs) || 0) + (Number(form.halfLegs) || 0)) / hrs : 0; })()), 1)}</strong></div>
-            <p className="form-hint">A média usa as horas entre SAÍDA DA BASE e ENCERRAMENTO DA OPERAÇÃO. Lançamentos anteriores podem manter a entrada em branco até o horário ser informado.</p>
+            <div className="average-preview"><Clock3 size={16} /><span>TEMPO TRABALHADO · {operationDuration(form.baseDeparture, form.activityEnd)}<small>MÉDIA = TOTAL DE PERNAS ÷ HORAS TRABALHADAS</small></span><strong>{number(((() => { const hrs = operationHours(form.baseDeparture, form.activityEnd); return hrs ? ((Number(form.wholeLegs) || 0) + (Number(form.halfLegs) || 0)) / hrs : 0; })()), 1)}</strong></div>
+            <p className="form-hint">O tempo trabalhado desconta 1h de almoço e 30 min de janta entre a saída da base e o encerramento. Lançamentos anteriores podem manter a entrada em branco até o horário ser informado.</p>
             <div className="modal-actions"><button type="button" className="btn btn-modal-quiet" onClick={() => setFormOpen(false)}>CANCELAR</button><button type="submit" className="btn btn-primary" disabled={saving}>{saving ? <LoaderCircle className="spin" size={17} /> : <Plus size={17} />}{saving ? 'SALVANDO…' : 'SALVAR REGISTRO'}</button></div>
           </form>
         </section>
