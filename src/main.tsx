@@ -127,6 +127,8 @@ function App() {
   const [view, setView] = useState<'day' | 'month'>('day');
   const [records, setRecords] = useState<DriverRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshSeconds, setRefreshSeconds] = useState(60);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | string | null>(null);
@@ -237,25 +239,34 @@ function App() {
     await supabase.auth.signOut();
   }
 
-  async function loadRecords(date = selectedDate) {
+  async function loadRecords(date = selectedDate, background = false) {
     const sequence = ++requestSequence.current;
-    setLoading(true);
-    setLoadError('');
+    if (!background) {
+      setLoading(true);
+      setLoadError('');
+      setRefreshFailed(false);
+    }
     try {
       const period = view === 'month' ? `month=${encodeURIComponent(date.slice(0, 7))}` : `date=${encodeURIComponent(date)}`;
       const response = await apiFetch(`/api/productivity?${period}`);
       if (!response.ok) throw new Error(await responseError(response));
       const result = await response.json();
-      if (sequence !== requestSequence.current) return;
+      if (sequence !== requestSequence.current || (background && capturing.current)) return;
       setRecords(result);
+      setLoadError('');
+      setRefreshFailed(false);
       setHistoryIncomplete(response.headers.get('X-History-Incomplete') === 'true');
     } catch (error) {
       if (sequence !== requestSequence.current) return;
+      if (background) {
+        setRefreshFailed(true);
+        return;
+      }
       setRecords([]);
       setHistoryIncomplete(false);
       setLoadError(error instanceof Error ? error.message : 'Não foi possível carregar os dados do dia.');
     } finally {
-      if (sequence === requestSequence.current) setLoading(false);
+      if (!background && sequence === requestSequence.current) setLoading(false);
     }
   }
 
@@ -267,12 +278,32 @@ function App() {
   }, [selectedDate, view, session?.user.id]);
 
   useEffect(() => {
-    if (!session) return;
-    const refresh = () => { if (document.visibilityState === 'visible' && !formOpen && !capturing.current) void loadRecords(selectedDate); };
-    const timer = window.setInterval(refresh, 30_000);
-    window.addEventListener('focus', refresh);
-    return () => { window.clearInterval(timer); window.removeEventListener('focus', refresh); };
-  }, [selectedDate, view, session?.user.id, formOpen]);
+    setRefreshSeconds(60);
+    if (!session || !selectedDate || formOpen || loading) return;
+    let deadline = Date.now() + 60_000;
+    let refreshing = false;
+    let active = true;
+    const tick = () => {
+      if (refreshing) return;
+      const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      setRefreshSeconds(seconds);
+      if (seconds > 0 || document.visibilityState !== 'visible' || capturing.current) return;
+      refreshing = true;
+      void loadRecords(selectedDate, true).finally(() => {
+        if (!active) return;
+        deadline = Date.now() + 60_000;
+        refreshing = false;
+        setRefreshSeconds(60);
+      });
+    };
+    const timer = window.setInterval(tick, 1000);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [selectedDate, view, session?.user.id, formOpen, loading]);
 
   useEffect(() => {
     if (!toast) return;
@@ -515,6 +546,12 @@ function App() {
             <div className="daily-total"><span>TOTAL GERAL</span><strong>{number(totalLegs)}</strong><small>MOVIMENTOS</small></div>
             <button className="logout-button" onClick={() => void logout()} title={`Sair de ${session.user.email}`} aria-label="Sair"><LogOut size={17} /></button>
           </div>
+          <p className="refresh-countdown" data-html2canvas-ignore="true">
+            <Clock3 size={14} aria-hidden="true" />
+            {formOpen || !selectedDate ? 'ATUALIZAÇÃO AUTOMÁTICA PAUSADA' : loading || refreshSeconds === 0 ? 'ATUALIZANDO DADOS…' :
+              `PÁGINA ATUALIZANDO EM: ${Math.floor(refreshSeconds / 60)} MIN / ${String(refreshSeconds % 60).padStart(2, '0')} SEG`}
+            {refreshFailed && <small>Última consulta falhou. Nova tentativa na próxima atualização.</small>}
+          </p>
         </header>
 
         <section className="toolbar" aria-label="Controles do relatório">

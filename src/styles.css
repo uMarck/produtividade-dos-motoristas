@@ -103,3 +103,9 @@ body.exporting th:nth-child(10),body.exporting td:nth-child(10){width:8%}
 .roster-panel .daily-table th:nth-child(8) {
   font-size: 8px;
 }
+
+.masthead { flex-wrap: wrap; }
+.refresh-countdown { flex: 1 0 100%; grid-column: 1 / -1; margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: #bed3ea; font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.refresh-countdown svg { color: var(--cyan); }
+.refresh-countdown small { color: #ffd385; font-size: inherit; }
+body.exporting .refresh-countdown { display: none; }
